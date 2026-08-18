@@ -144,9 +144,8 @@
 
   <div class="sub">MODO DE JOGO</div>
   <div id="modeTabRow">
-    <button class="btn active" id="modeCoopBtn" data-mode="coop">🤝 CO-OP (ONDAS)</button>
+    <button class="btn active" id="modeBrBtn" data-mode="br">🏝 BATTLE ROYALE</button>
     <button class="btn" id="modeCsBtn" data-mode="cs">⚔ CS (TIMES)</button>
-    <button class="btn" id="modeBrBtn" data-mode="br">🏝 BATTLE ROYALE</button>
   </div>
 
   <div id="teamSizeRow" style="display:none;">
@@ -179,8 +178,8 @@
   </div>
 
   <div class="instructions">
-    <b>WASD</b> mover · <b>MOUSE</b> vira a câmera · <b>CLIQUE</b> atira · <b>R</b> recarrega · <b>SHIFT</b> corre · <b>ESPAÇO</b> pula<br>
-    <b>CO-OP</b>: sobreviva às ondas de hostis. <b>CS</b>: escolha 1x1 a 4x4 — se faltar gente, bots preenchem os times. <b>BR</b>: você cai numa arena cheia de bots (alguns marcados como "hacker", mais fortes) e só sobra um.<br>
+    <b>WASD</b> mover · <b>MOUSE</b> vira a câmera (mire perto da borda da tela) · <b>CLIQUE</b> atira (e trava o mouse pra mira mais precisa — tecla <b>ESC</b> libera de volta) · <b>R</b> recarrega · <b>SHIFT</b> corre · <b>ESPAÇO</b> pula<br>
+    <b>CS</b>: escolha 1x1 a 4x4 — se faltar gente, bots preenchem os times. <b>BR</b>: você cai numa arena cheia de bots (alguns marcados como "hacker", mais fortes) e só sobra um.<br>
     Ganhe <b style="color:#ffd700">moedas</b> jogando e compre Game Passes na Loja.
   </div>
   <div class="instructions" id="installHint">📱 Para instalar como app: abra no Chrome do celular e use "Adicionar à tela inicial" — não é um .apk nativo, mas funciona como app em tela cheia.</div>
@@ -283,4 +282,5 @@
   camera.rotation.order = 'YXZ';
 
   window.addEventListener('resize', ()=>{
-    camera.aspect = window.innerWidth/window.innerHeight
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProj
