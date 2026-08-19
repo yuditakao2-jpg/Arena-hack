@@ -270,4 +270,1294 @@
   "use strict";
 
   // ============================================================
-                                                                         
+  // THREE SETUP
+  // ============================================================
+  const canvas = document.getElementById('gameCanvas');
+  const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0a0f0c);
+  scene.fog = new THREE.Fog(0x0a0f0c, 20, 90);
+
+  const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+  camera.position.set(0, 1.7, 10);
+  camera.rotation.order = 'YXZ';
+
+  window.addEventListener('resize', ()=>{
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  const hemi = new THREE.HemisphereLight(0x88ccaa, 0x0a0a0a, 0.6);
+  scene.add(hemi);
+  const moon = new THREE.DirectionalLight(0xbfffdf, 0.9);
+  moon.position.set(30, 50, -20);
+  moon.castShadow = true;
+  moon.shadow.mapSize.set(2048,2048);
+  moon.shadow.camera.left=-60; moon.shadow.camera.right=60; moon.shadow.camera.top=60; moon.shadow.camera.bottom=-60; moon.shadow.camera.far=150;
+  scene.add(moon);
+  const muzzleLight = new THREE.PointLight(0xffcc66, 0, 8);
+  camera.add(muzzleLight);
+  scene.add(camera);
+
+  // ============================================================
+  // ARENA
+  // ============================================================
+  const ARENA_SIZE = 80;
+  const groundMat = new THREE.MeshStandardMaterial({color:0x161d18, roughness:0.95});
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(ARENA_SIZE, ARENA_SIZE, 20, 20), groundMat);
+  ground.rotation.x = -Math.PI/2; ground.receiveShadow = true;
+  scene.add(ground);
+  const grid = new THREE.GridHelper(ARENA_SIZE, 30, 0x2a5c3f, 0x16281c);
+  grid.position.y = 0.02; scene.add(grid);
+
+  const wallMat = new THREE.MeshStandardMaterial({color:0x22291f, roughness:0.9});
+  const wallHeight = 8, wallThick = 1;
+  function makeWall(w,h,d,x,y,z){
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), wallMat);
+    m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true; scene.add(m); return m;
+  }
+  const half = ARENA_SIZE/2;
+  makeWall(ARENA_SIZE, wallHeight, wallThick, 0, wallHeight/2, -half);
+  makeWall(ARENA_SIZE, wallHeight, wallThick, 0, wallHeight/2, half);
+  makeWall(wallThick, wallHeight, ARENA_SIZE, -half, wallHeight/2, 0);
+  makeWall(wallThick, wallHeight, ARENA_SIZE, half, wallHeight/2, 0);
+
+  const obstacles = [];
+  const crateMat = new THREE.MeshStandardMaterial({color:0x3a3226, roughness:0.85});
+  const pillarMat = new THREE.MeshStandardMaterial({color:0x2c332e, roughness:0.8});
+  function addBox(geo, mat, x,y,z, rotY){
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x,y,z); if(rotY) m.rotation.y = rotY;
+    m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    obstacles.push({mesh:m, box:new THREE.Box3().setFromObject(m)});
+    return m;
+  }
+  for(let i=0;i<20;i++){
+    const x = (Math.random()-0.5)*ARENA_SIZE*0.85;
+    const z = (Math.random()-0.5)*ARENA_SIZE*0.85;
+    if(Math.abs(x)<6 && Math.abs(z)<6) continue;
+    if(Math.random()<0.5) addBox(new THREE.BoxGeometry(2,2,2), crateMat, x,1,z, Math.random()*Math.PI);
+    else addBox(new THREE.CylinderGeometry(0.8,0.8,4,10), pillarMat, x,2,z);
+  }
+
+  // ============================================================
+  // HUMANOID MESH BUILDER — more human-like proportions (neck, bent limbs, hands)
+  // ============================================================
+  function buildHumanoid(bodyColor, headColor, emissive){
+    const g = new THREE.Group();
+    const skinMat = new THREE.MeshStandardMaterial({color:headColor||0xc99a7a, roughness:0.75});
+    const bodyMat = new THREE.MeshStandardMaterial({color:bodyColor, roughness:0.65, emissive:emissive||0x000000, emissiveIntensity:0.15});
+    const darkMat = new THREE.MeshStandardMaterial({color:0x14181a, roughness:0.7});
+
+    // Torso: tapered (broader shoulders, narrower waist) using a lathe-free approximation via two stacked cylinders
+    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.30,0.24,0.5,10), bodyMat);
+    chest.position.y = 1.42; chest.castShadow = true;
+    const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.24,0.20,0.42,10), bodyMat);
+    waist.position.y = 1.02; waist.castShadow = true;
+    const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.19,0.22,10), darkMat);
+    pelvis.position.y = 0.78; pelvis.castShadow = true;
+
+    // Neck + head
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.09,0.12,8), skinMat);
+    neck.position.y = 1.72; neck.castShadow = true;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.155,14,14), skinMat);
+    head.position.y = 1.87; head.scale.set(0.92,1.08,0.96); head.castShadow = true;
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.165,14,10,0,Math.PI*2,0,Math.PI*0.55), darkMat);
+    helmet.position.y = 1.93; helmet.castShadow = true;
+
+    // Legs: each is a rigid unit (thigh+shin+boot) swinging from a hip pivot joint
+    function makeLeg(sideX){
+      const pivot = new THREE.Group();
+      pivot.position.set(sideX, 0.85, 0);
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.095,0.08,0.38,8), bodyMat);
+      thigh.position.set(0,-0.19,0); thigh.castShadow = true;
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.075,0.06,0.40,8), darkMat);
+      shin.position.set(0,-0.44,0.02); shin.rotation.x = -0.08; shin.castShadow = true;
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13,0.1,0.22), darkMat);
+      boot.position.set(0,-0.66,0.05); boot.castShadow = true;
+      pivot.add(thigh, shin, boot);
+      return pivot;
+    }
+    const legL = makeLeg(-0.13), legR = makeLeg(0.13);
+
+    // Arms: each is a rigid unit (upper+forearm+hand) swinging from a shoulder pivot joint
+    function makeArm(sideX){
+      const pivot = new THREE.Group();
+      pivot.position.set(sideX, 1.55, 0);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.075,0.07,0.34,8), bodyMat);
+      upper.position.set(0,-0.17,0); upper.castShadow = true;
+      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.065,0.06,0.32,8), skinMat);
+      fore.position.set(0,-0.42,0.05); fore.rotation.x = -0.35; fore.castShadow = true;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06,8,8), skinMat);
+      hand.position.set(0,-0.58,0.10); hand.castShadow = true;
+      pivot.add(upper, fore, hand);
+      return pivot;
+    }
+    const armL = makeArm(-0.34), armR = makeArm(0.34);
+
+    // Shoulders (static, fill the gap between torso and arm pivots)
+    const shoulderL = new THREE.Mesh(new THREE.SphereGeometry(0.11,8,8), bodyMat);
+    shoulderL.position.set(-0.30,1.58,0); shoulderL.castShadow = true;
+    const shoulderR = shoulderL.clone(); shoulderR.position.x = 0.30;
+
+    g.add(chest, waist, pelvis, neck, head, helmet, legL, legR, armL, armR, shoulderL, shoulderR);
+
+    const barCanvas = document.createElement('canvas');
+    barCanvas.width = 160; barCanvas.height = 30;
+    const barCtx = barCanvas.getContext('2d');
+    const barTex = new THREE.CanvasTexture(barCanvas);
+    const barSprite = new THREE.Sprite(new THREE.SpriteMaterial({map:barTex, depthTest:false, transparent:true}));
+    barSprite.scale.set(1.3,0.24,1); barSprite.position.y = 2.28; barSprite.renderOrder = 999;
+    g.add(barSprite);
+
+    function drawLabel(pct, name, isHostileColor, tag){
+      barCtx.clearRect(0,0,160,30);
+      if(name){
+        barCtx.fillStyle = isHostileColor || '#8fd9ff';
+        barCtx.font = '13px monospace'; barCtx.textAlign = 'center';
+        barCtx.fillText((tag?tag+' ':'')+name, 80, 12);
+      }
+      const y = name ? 16 : 6;
+      barCtx.fillStyle = '#111'; barCtx.fillRect(4,y,152,10);
+      barCtx.fillStyle = pct>0.5?'#39ff6a':(pct>0.2?'#ffb020':'#ff3b3b');
+      barCtx.fillRect(6,y+2,148*Math.max(0,pct),6);
+      barTex.needsUpdate = true;
+    }
+
+    // Combined hitbox covering the whole body, feet at group-origin (y=0)
+    const hitbox = new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,1.95,8), new THREE.MeshBasicMaterial({visible:false}));
+    hitbox.position.y = 1.0;
+    g.add(hitbox);
+
+    return {group:g, drawLabel, hitbox, bodyMat, legL, legR, armL, armR};
+  }
+
+  // Drives a natural walk-cycle (or eases back to rest pose when idle) for any humanoid rig.
+  // rig: {legL, legR, armL, armR, walkPhase}. moving: 0..1 how much this entity is translating this frame.
+  function animateHumanoidWalk(rig, dt, moving){
+    if(!rig) return;
+    if(moving > 0.05){
+      rig.walkPhase = (rig.walkPhase||0) + dt * (7 + moving*2);
+      const swing = 0.6;
+      const s = Math.sin(rig.walkPhase) * swing;
+      rig.legL.rotation.x = s; rig.legR.rotation.x = -s;
+      rig.armL.rotation.x = -s*0.8; rig.armR.rotation.x = s*0.8;
+    } else {
+      const ease = Math.min(1, dt*8);
+      rig.legL.rotation.x += (0 - rig.legL.rotation.x) * ease;
+      rig.legR.rotation.x += (0 - rig.legR.rotation.x) * ease;
+      rig.armL.rotation.x += (0 - rig.armL.rotation.x) * ease;
+      rig.armR.rotation.x += (0 - rig.armR.rotation.x) * ease;
+    }
+  }
+
+  // ============================================================
+  // PLAYER STATE
+  // ============================================================
+  const player = {
+    height: 1.7, radius: 0.5, velocity: new THREE.Vector3(), onGround: true,
+    health: 100, maxHealth: 100, alive: true, yaw: 0, pitch: 0, name: 'OPERADOR',
+  };
+
+  const weaponGroup = new THREE.Group();
+  const WEAPON_X = 0.22; // lateral offset (bottom-right of screen, standard FPS hip position)
+  const gunMat = new THREE.MeshStandardMaterial({color:0x1b1e1c, metalness:0.6, roughness:0.4}); // skinnable (loadout weapon skin tints this)
+  const furnitureMat = new THREE.MeshStandardMaterial({color:0x24211d, roughness:0.85}); // grip/stock/mag, fixed
+  const metalMat = new THREE.MeshStandardMaterial({color:0x5a5c5e, metalness:0.85, roughness:0.3}); // sights/rail/pins, fixed
+
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.10,0.105,0.40), gunMat);
+  receiver.position.set(WEAPON_X,-0.19,-0.55);
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.03,0.015,0.36), metalMat);
+  rail.position.set(WEAPON_X,-0.135,-0.55);
+  const gunBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018,0.02,0.32,8), gunMat);
+  gunBarrel.rotation.x = Math.PI/2; gunBarrel.position.set(WEAPON_X,-0.155,-0.86);
+  const handguard = new THREE.Mesh(new THREE.CylinderGeometry(0.032,0.034,0.24,8), furnitureMat);
+  handguard.rotation.x = Math.PI/2; handguard.position.set(WEAPON_X,-0.175,-0.78);
+  const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.012,0.05,0.012), metalMat);
+  frontSight.position.set(WEAPON_X,-0.10,-0.98);
+  const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.022,0.032,0.022), metalMat);
+  rearSight.position.set(WEAPON_X,-0.125,-0.40);
+  const mag = new THREE.Mesh(new THREE.BoxGeometry(0.045,0.22,0.09), furnitureMat);
+  mag.position.set(WEAPON_X,-0.34,-0.47); mag.rotation.x = 0.20;
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.06,0.16,0.07), furnitureMat);
+  grip.position.set(WEAPON_X,-0.30,-0.37); grip.rotation.x = -0.35;
+  const triggerGuard = new THREE.Mesh(new THREE.TorusGeometry(0.035,0.008,6,10,Math.PI*1.4), metalMat);
+  triggerGuard.position.set(WEAPON_X,-0.24,-0.41); triggerGuard.rotation.z = Math.PI; triggerGuard.rotation.x = Math.PI/2;
+  const stockTube = new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.022,0.16,8), metalMat);
+  stockTube.rotation.z = Math.PI/2; stockTube.position.set(WEAPON_X,-0.185,-0.29);
+  const stockPad = new THREE.Mesh(new THREE.BoxGeometry(0.09,0.11,0.03), furnitureMat);
+  stockPad.position.set(WEAPON_X,-0.19,-0.185);
+
+  weaponGroup.add(receiver, rail, gunBarrel, handguard, frontSight, rearSight, mag, grip, triggerGuard, stockTube, stockPad);
+  camera.add(weaponGroup);
+  let recoilKick = 0; // 0..1, decays each frame after a shot
+
+  // ============================================================
+  // DESKTOP CONTROLS
+  // ============================================================
+  const keys = {};
+  let locked = false;
+  const MOUSE_SENS = 0.0022, STEER_TURN_RATE = 2.4, STEER_DEADZONE = 0.04;
+  let mouseClientX = window.innerWidth/2, mouseClientY = window.innerHeight/2;
+
+  canvas.addEventListener('click', ()=>{
+    if(gameState !== 'playing' || touchActive) return;
+    const p = canvas.requestPointerLock();
+    if(p && typeof p.catch === 'function') p.catch(()=>{});
+  });
+  document.addEventListener('pointerlockchange', ()=>{ locked = document.pointerLockElement === canvas; });
+  document.addEventListener('mousemove', (e)=>{
+    if(touchActive) return;
+    if(locked){
+      const sens = aiming ? MOUSE_SENS*0.45 : MOUSE_SENS;
+      player.yaw -= e.movementX * sens;
+      player.pitch -= e.movementY * sens;
+      player.pitch = Math.max(-Math.PI/2+0.05, Math.min(Math.PI/2-0.05, player.pitch));
+    } else { mouseClientX = e.clientX; mouseClientY = e.clientY; }
+  });
+  function applyFallbackLook(dt){
+    if(locked || touchActive) return;
+    const dx = (mouseClientX - window.innerWidth/2) / (window.innerWidth/2);
+    const dy = (mouseClientY - window.innerHeight/2) / (window.innerHeight/2);
+    const ax = Math.abs(dx) > STEER_DEADZONE ? dx : 0;
+    const ay = Math.abs(dy) > STEER_DEADZONE ? dy : 0;
+    player.yaw -= ax * STEER_TURN_RATE * dt;
+    player.pitch -= ay * STEER_TURN_RATE * dt * 0.6;
+    player.pitch = Math.max(-Math.PI/2+0.05, Math.min(Math.PI/2-0.05, player.pitch));
+  }
+  window.addEventListener('keydown', (e)=>{
+    keys[e.code] = true;
+    if(e.code === 'KeyR') tryReload();
+    if(e.code === 'KeyP') toggleCheatPanel();
+    if(e.code === 'KeyL'){ document.getElementById('shopScreen').classList.contains('open') ? closeShop() : openShop(); }
+    if(e.code === 'Escape'){ if(document.pointerLockElement) document.exitPointerLock(); }
+    if(gameState==='playing' && (e.code==='Space'||e.code.startsWith('Arrow'))) e.preventDefault();
+  });
+  window.addEventListener('keyup', (e)=>{ keys[e.code] = false; });
+  let mouseDown = false;
+  let aiming = false;
+  const BASE_FOV = 75, AIM_FOV = 45;
+  canvas.addEventListener('contextmenu', (e)=> e.preventDefault());
+  document.addEventListener('mousedown', (e)=>{
+    if(e.button===0 && gameState==='playing' && e.target===canvas) mouseDown = true;
+    if(e.button===2 && gameState==='playing' && e.target===canvas) aiming = true;
+  });
+  document.addEventListener('mouseup', (e)=>{
+    if(e.button===0) mouseDown = false;
+    if(e.button===2) aiming = false;
+  });
+
+  // ============================================================
+  // TOUCH CONTROLS
+  // ============================================================
+  let touchActive = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || ('ontouchstart' in window && navigator.maxTouchPoints>0 && window.innerWidth < 1100);
+  const touchLayer = document.getElementById('touchLayer');
+  function setTouchUI(on){ touchActive = on; touchLayer.classList.toggle('active', on); }
+  document.getElementById('touchToggleBtn').addEventListener('click', ()=> setTouchUI(!touchActive));
+
+  const joyBase = document.getElementById('joyBase'), joyStick = document.getElementById('joyStick');
+  let joyTouchId = null, joyVec = {x:0,y:0};
+  const JOY_RADIUS = 50;
+  joyBase.addEventListener('touchstart', (e)=>{ joyTouchId = e.changedTouches[0].identifier; e.preventDefault(); }, {passive:false});
+  joyBase.addEventListener('touchmove', (e)=>{
+    for(const t of e.changedTouches){
+      if(t.identifier !== joyTouchId) continue;
+      const rect = joyBase.getBoundingClientRect();
+      let dx = t.clientX-(rect.left+rect.width/2), dy = t.clientY-(rect.top+rect.height/2);
+      const dist = Math.min(JOY_RADIUS, Math.hypot(dx,dy)); const ang = Math.atan2(dy,dx);
+      dx = Math.cos(ang)*dist; dy = Math.sin(ang)*dist;
+      joyStick.style.transform = `translate(${dx-26}px, ${dy-26}px)`;
+      joyVec.x = dx/JOY_RADIUS; joyVec.y = dy/JOY_RADIUS;
+    }
+    e.preventDefault();
+  }, {passive:false});
+  function joyEnd(e){ for(const t of e.changedTouches){ if(t.identifier===joyTouchId){ joyTouchId=null; joyVec.x=0; joyVec.y=0; joyStick.style.transform='translate(-50%,-50%)'; } } }
+  joyBase.addEventListener('touchend', joyEnd); joyBase.addEventListener('touchcancel', joyEnd);
+
+  const lookZone = document.getElementById('lookZone');
+  let lookTouchId = null, lastLookX=0, lastLookY=0;
+  const TOUCH_LOOK_SENS = 0.0032;
+  lookZone.addEventListener('touchstart', (e)=>{ const t=e.changedTouches[0]; lookTouchId=t.identifier; lastLookX=t.clientX; lastLookY=t.clientY; e.preventDefault(); }, {passive:false});
+  lookZone.addEventListener('touchmove', (e)=>{
+    for(const t of e.changedTouches){
+      if(t.identifier !== lookTouchId) continue;
+      const dx=t.clientX-lastLookX, dy=t.clientY-lastLookY; lastLookX=t.clientX; lastLookY=t.clientY;
+      player.yaw -= dx*TOUCH_LOOK_SENS*2.2; player.pitch -= dy*TOUCH_LOOK_SENS*2.2;
+      player.pitch = Math.max(-Math.PI/2+0.05, Math.min(Math.PI/2-0.05, player.pitch));
+    }
+    e.preventDefault();
+  }, {passive:false});
+  function lookEnd(e){ for(const t of e.changedTouches) if(t.identifier===lookTouchId) lookTouchId=null; }
+  lookZone.addEventListener('touchend', lookEnd); lookZone.addEventListener('touchcancel', lookEnd);
+
+  const touchFireBtn = document.getElementById('touchFireBtn');
+  touchFireBtn.addEventListener('touchstart', (e)=>{ mouseDown = true; e.preventDefault(); }, {passive:false});
+  touchFireBtn.addEventListener('touchend', (e)=>{ mouseDown = false; e.preventDefault(); }, {passive:false});
+  touchFireBtn.addEventListener('touchcancel', ()=>{ mouseDown = false; });
+  const touchJumpBtn = document.getElementById('touchJumpBtn');
+  touchJumpBtn.addEventListener('touchstart', (e)=>{ keys['Space']=true; e.preventDefault(); }, {passive:false});
+  touchJumpBtn.addEventListener('touchend', (e)=>{ keys['Space']=false; e.preventDefault(); }, {passive:false});
+  document.getElementById('touchReloadBtn').addEventListener('touchstart', (e)=>{ tryReload(); e.preventDefault(); }, {passive:false});
+  const touchAimBtn = document.getElementById('touchAimBtn');
+  touchAimBtn.addEventListener('touchstart', (e)=>{ aiming = true; touchAimBtn.classList.add('on'); e.preventDefault(); }, {passive:false});
+  touchAimBtn.addEventListener('touchend', (e)=>{ aiming = false; touchAimBtn.classList.remove('on'); e.preventDefault(); }, {passive:false});
+  touchAimBtn.addEventListener('touchcancel', ()=>{ aiming = false; touchAimBtn.classList.remove('on'); });
+
+  // ============================================================
+  // CHEATS
+  // ============================================================
+  const cheats = { god:false, infiniteAmmo:false, oneShot:false, rapidFire:false, speed:false, highJump:false, noclip:false, wallhack:false, aimAssist:false, autoFire:false };
+  const cheatPanel = document.getElementById('cheatPanel');
+  document.getElementById('cheatBtn').addEventListener('click', toggleCheatPanel);
+  function toggleCheatPanel(){
+    const opening = !cheatPanel.classList.contains('open');
+    cheatPanel.classList.toggle('open');
+    if(opening && document.pointerLockElement) document.exitPointerLock();
+  }
+  [['c_god','god'],['c_ammo','infiniteAmmo'],['c_oneshot','oneShot'],['c_rapid','rapidFire'],['c_speed','speed'],['c_jump','highJump'],['c_noclip','noclip'],['c_wallhack','wallhack'],['c_aim','aimAssist'],['c_autofire','autoFire']]
+  .forEach(([id,key])=>{
+    document.getElementById(id).addEventListener('change', (e)=>{ cheats[key]=e.target.checked; applyWallhackVisual(); updateCheatFlagsDisplay(); });
+  });
+  function updateCheatFlagsDisplay(){
+    const active = Object.entries(cheats).filter(([k,v])=>v).map(([k])=>k.toUpperCase());
+    document.getElementById('cheatFlags').textContent = active.length ? ('⚡ ' + active.join(' · ')) : '';
+  }
+
+  // ============================================================
+  // WEAPON
+  // ============================================================
+  const weapon = { magSize:30, mag:30, reserve:90, reloading:false, reloadTime:1.6, fireCooldown:0.13, lastFire:-999, damage:26, reloadStartTime:null };
+  function tryReload(){
+    if(weapon.reloading || weapon.mag === weapon.magSize) return;
+    if(!cheats.infiniteAmmo && weapon.reserve <= 0) return;
+    weapon.reloading = true;
+    weapon.reloadStartTime = clock.getElapsedTime();
+    document.getElementById('reloadMsg').textContent = 'RECARREGANDO...';
+    setTimeout(()=>{
+      if(cheats.infiniteAmmo){ weapon.mag = weapon.magSize; }
+      else { const need=weapon.magSize-weapon.mag; const take=Math.min(need,weapon.reserve); weapon.mag+=take; weapon.reserve-=take; }
+      weapon.reloading = false; document.getElementById('reloadMsg').textContent = '';
+    }, weapon.reloadTime*1000);
+  }
+
+  // ============================================================
+  // GAME PASSES — 100 creative shop items + persistence via window.storage
+  // ============================================================
+  const CAT_LABELS = {weapon:'🔫 Armas', hit:'💥 Abates', crosshair:'➕ Miras', title:'🎖 Títulos', badge:'🦅 Emblemas', phrase:'🗨 Frases', tracer:'✨ Rastros', legend:'🐉 Lendários'};
+
+  function buildGamepasses(){
+    const list = []; let n = 1;
+    const weaponNames = ['Selva Urbana','Fantasma Ártico','Fúria do Deserto','Núcleo Radioativo','Grafite Furtivo','Chama Carmesim','Ouro do Sindicato','Circuito Neon','Camuflagem Digital','Placa Tectônica','Aço Corroído','Predador Noturno','Tempestade de Areia','Veneno Púrpura','Relíquia Ancestral','Choque Elétrico','Mármore de Guerra','Pele de Dragão','Protótipo Alfa','Edição Sombria'];
+    const weaponColors = ['#3a4a2f','#cfe8f5','#c97a3d','#7cff3a','#2b2b2b','#ff3b3b','#d4af37','#39e0ff','#4a5d3a','#8a6d4f','#6b5346','#101820','#e0c08a','#8a2be2','#b08d57','#ffe135','#d9d9d9','#2f6b3a','#ff8c00','#1a1a2e'];
+    weaponNames.forEach((name,i)=> list.push({id:'w'+n++, name:'Arma: '+name, cat:'weapon', slot:'weaponSkin', price:120+i*35, emoji:'🔫', color:weaponColors[i], desc:'Skin exclusiva para sua arma.'}));
+
+    const hitNames = ['Impacto Plasma','Explosão Solar','Fragmento de Gelo','Faísca Elétrica','Onda Sônica','Estilhaço Dourado','Pulso Cósmico','Corte Sombrio','Chama Ácida','Cristal Quebrado','Vórtice Roxo','Choque Neon','Marca Digital','Pancada de Aço','Estrela Cadente'];
+    const hitColors = ['#39ff6a','#ffcc33','#a3e8ff','#fff34d','#b3ffe0','#ffd700','#7f5af0','#6a0dad','#b6ff3c','#66ccff','#9b30ff','#00fff7','#ff2a5e','#d0d0d0','#ffb347'];
+    hitNames.forEach((name,i)=> list.push({id:'h'+n++, name:'Abate: '+name, cat:'hit', slot:'hitEffect', price:100+i*28, emoji:'💥', color:hitColors[i], desc:'Efeito visual ao acertar um alvo.'}));
+
+    const xhNames = ['Mira Ciano','Mira Rosa Choque','Mira Âmbar Real','Mira Violeta','Mira Branca Ártica','Mira Vermelha Sangue','Mira Verde Tóxico','Mira Azul Elétrico','Mira Dourada','Mira Prisma'];
+    const xhColors = ['#00e5ff','#ff2fb0','#ffb020','#a259ff','#eafcff','#ff1f3d','#8bff2f','#2f8bff','#ffd700','#ff5fd2'];
+    xhNames.forEach((name,i)=> list.push({id:'x'+n++, name:name, cat:'crosshair', slot:'crosshair', price:80+i*25, emoji:'➕', color:xhColors[i], desc:'Cor personalizada da mira.'}));
+
+    const titleNames = ['Fantasma da Noite','Lâmina Silenciosa','Trovão de Aço','Sombra Implacável','Caçador de Elite','Anjo da Guarda','Predador Alfa','Executor Tático','Vingador Solitário','Lenda das Trincheiras','Águia de Ferro','Espectro Urbano','Guardião da Zona','Rei do Campo','Última Linha de Defesa'];
+    titleNames.forEach((name,i)=> list.push({id:'t'+n++, name:'Título: '+name, cat:'title', slot:'title', price:150+i*40, emoji:'🎖', desc:'Exibido junto ao seu nome.'}));
+
+    const badgeNames = [['Águia de Aço','🦅'],['Lobo Solitário','🐺'],['Caveira Tática','☠️'],['Coroa de Guerra','👑'],['Raio Roxo','⚡'],['Escudo de Bronze','🛡️'],['Estrela Dourada','⭐'],['Chama Eterna','🔥'],['Cobra Negra','🐍'],['Diamante Tático','💠']];
+    badgeNames.forEach(([name,emoji],i)=> list.push({id:'b'+n++, name:'Emblema: '+name, cat:'badge', slot:'badge', price:90+i*20, emoji, desc:'Ícone exibido antes do seu nome.'}));
+
+    const phraseNames = ['Missão Cumprida.','Sem Rendição.','Alvo Neutralizado.','A Noite é Minha.','Nunca Recuo.','Zona Segura, Por Enquanto.','Isso é Tático, Não Sorte.','Reconstruam o Perímetro.','Fim de Linha, Hostil.','Até a Próxima Guerra.'];
+    phraseNames.forEach((name,i)=> list.push({id:'p'+n++, name:'"'+name+'"', cat:'phrase', slot:'phrase', price:60+i*15, emoji:'🗨', desc:'Frase exibida ao fim da missão.'}));
+
+    const tracerNames = ['Rastro Dourado','Rastro Neon Ciano','Rastro Plasma Verde','Rastro Sangue Roxo','Rastro Gelo Ártico','Rastro Solar','Rastro Fantasma Branco','Rastro Choque Elétrico','Rastro de Lava','Rastro Vazio Negro'];
+    const tracerColors = ['#ffd700','#00e5ff','#39ff6a','#8a2be2','#a3e8ff','#ffcc33','#f5f5f5','#fff34d','#ff4500','#2b0033'];
+    tracerNames.forEach((name,i)=> list.push({id:'r'+n++, name:name, cat:'tracer', slot:'tracer', price:200+i*45, emoji:'✨', color:tracerColors[i], desc:'Cor do rastro do seu tiro.'}));
+
+    const legendNames = ['Aço Fantasma','Fúria Solar','Vazio Absoluto','Coração de Dragão','Tempestade Elétrica','Sangue de Titã','Glacial Supremo','Ouro dos Deuses','Sombra Definitiva','Prisma Infinito'];
+    const legendColors = ['#cfd8dc','#ff6a00','#0b0014','#0f8a3c','#7df9ff','#8b0000','#b3faff','#ffd700','#111111','#ff00d4'];
+    legendNames.forEach((name,i)=> list.push({id:'l'+n++, name:'Lendário: '+name, cat:'legend', slot:'weaponSkin', price:1500+i*250, emoji:'🐉', color:legendColors[i], desc:'Skin de arma de altíssimo prestígio.'}));
+
+    return list;
+  }
+  const GAMEPASSES = buildGamepasses(); // exactly 100 items
+  function findGP(id){ return GAMEPASSES.find(g=>g.id===id); }
+
+  let coins = 0;
+  let ownedPasses = new Set();
+  let loadout = {weaponSkin:null, hitEffect:null, crosshair:null, title:null, phrase:null, tracer:null, badge:null};
+  let currentHitColor = '#ffffff';
+
+  async function loadProfile(){
+    try{ const r = await window.storage.get('ts_coins', false); coins = r ? (parseInt(r.value,10)||0) : 0; }catch(e){ coins = 0; }
+    try{ const r = await window.storage.get('ts_owned', false); ownedPasses = new Set(r ? JSON.parse(r.value) : []); }catch(e){ ownedPasses = new Set(); }
+    try{ const r = await window.storage.get('ts_loadout', false); if(r) loadout = Object.assign(loadout, JSON.parse(r.value)); }catch(e){}
+    applyLoadoutVisuals();
+    updateCoinsUI();
+  }
+  async function saveCoins(){ try{ await window.storage.set('ts_coins', String(coins), false); }catch(e){} }
+  async function saveOwned(){ try{ await window.storage.set('ts_owned', JSON.stringify([...ownedPasses]), false); }catch(e){} }
+  async function saveLoadout(){ try{ await window.storage.set('ts_loadout', JSON.stringify(loadout), false); }catch(e){} }
+
+  function updateCoinsUI(){
+    document.getElementById('coinsDisplay').textContent = coins;
+    document.getElementById('coinBar2').textContent = '💰 ' + coins;
+    const badge = findGP(loadout.badge), title = findGP(loadout.title);
+    document.getElementById('profileTag').textContent = [badge?badge.emoji:'', title?title.name.replace('Título: ',''):''].filter(Boolean).join(' ');
+  }
+
+  function applyLoadoutVisuals(){
+    const w = findGP(loadout.weaponSkin);
+    gunMat.color.set(w ? w.color : 0x1b1e1c);
+    const h = findGP(loadout.hitEffect);
+    currentHitColor = h ? h.color : '#ffffff';
+    const cx = findGP(loadout.crosshair);
+    document.documentElement.style.setProperty('--crosshair-color', cx ? cx.color : '#39ff6a');
+    updateCoinsUI();
+  }
+
+  function buyOrEquip(gp){
+    if(!ownedPasses.has(gp.id)){
+      if(coins < gp.price) return;
+      coins -= gp.price; ownedPasses.add(gp.id);
+      saveCoins(); saveOwned();
+    }
+    if(gp.slot){ loadout[gp.slot] = (loadout[gp.slot]===gp.id) ? null : gp.id; saveLoadout(); applyLoadoutVisuals(); }
+    renderShop(); updateCoinsUI();
+  }
+
+  let shopCat = 'weapon';
+  function renderShopTabs(){
+    const el = document.getElementById('shopTabs'); el.innerHTML = '';
+    Object.entries(CAT_LABELS).forEach(([cat,label])=>{
+      const b = document.createElement('button');
+      b.className = 'btn small' + (cat===shopCat ? ' active' : '');
+      b.textContent = label;
+      b.addEventListener('click', ()=>{ shopCat = cat; renderShop(); });
+      el.appendChild(b);
+    });
+  }
+  function renderShop(){
+    renderShopTabs();
+    const grid = document.getElementById('shopGrid'); grid.innerHTML = '';
+    GAMEPASSES.filter(g=>g.cat===shopCat).forEach(gp=>{
+      const card = document.createElement('div'); card.className = 'gpCard';
+      const owned = ownedPasses.has(gp.id);
+      const equipped = gp.slot && loadout[gp.slot] === gp.id;
+      card.innerHTML = `
+        <div class="gpEmoji">${gp.emoji}</div>
+        <div class="gpName">${gp.name}</div>
+        ${gp.color ? `<div class="gpSwatch" style="background:${gp.color}"></div>` : ''}
+        <div class="gpDesc">${gp.desc}</div>
+        <div class="gpPrice">${owned ? 'Adquirido' : '💰 '+gp.price}</div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'gpBtn' + (equipped?' equipped':(owned?' owned':''));
+      btn.textContent = equipped ? '✓ EQUIPADO' : (owned ? 'EQUIPAR' : 'COMPRAR');
+      if(!owned && coins < gp.price) btn.disabled = true;
+      btn.addEventListener('click', ()=> buyOrEquip(gp));
+      card.appendChild(btn);
+      grid.appendChild(card);
+    });
+  }
+  function openShop(){ if(document.pointerLockElement) document.exitPointerLock(); document.getElementById('shopScreen').classList.add('open'); renderShop(); }
+  function closeShop(){ document.getElementById('shopScreen').classList.remove('open'); }
+
+  function exitToMenu(){
+    if(document.pointerLockElement) document.exitPointerLock();
+    gameState = 'menu';
+    aiming = false; mouseDown = false; camera.fov = BASE_FOV; camera.updateProjectionMatrix();
+    document.getElementById('hud').style.display = 'none';
+    document.getElementById('gameOverScreen').style.display = 'none';
+    document.getElementById('exitBtn').classList.remove('show');
+    document.getElementById('squadList').innerHTML = '';
+    cheatPanel.classList.remove('open');
+    closeShop();
+    document.getElementById('touchLayer').classList.remove('active');
+
+    // Tear down any active multiplayer connection
+    if(MP.peer){ try{ MP.peer.destroy(); }catch(e){} }
+    MP.active = false; MP.isHost = false; MP.peer = null; MP.myId = null;
+    MP.conns = {}; MP.hostConn = null;
+    Object.keys(MP.remotePlayers).forEach(removeRemotePlayer);
+    myTeam = null; teamScore = {A:0, B:0};
+
+    enemies.slice().forEach(removeEnemy);
+
+    document.getElementById('hostPanel').style.display = 'none';
+    document.getElementById('joinPanel').style.display = 'none';
+    document.getElementById('hostCode').textContent = '-----';
+    document.getElementById('hostStatus').textContent = 'Gerando sala...';
+    document.getElementById('joinStatus').textContent = '';
+    document.getElementById('hostStartBtn').style.display = 'none';
+
+    document.getElementById('startScreen').style.display = 'flex';
+  }
+  document.getElementById('exitBtn').addEventListener('click', exitToMenu);
+  document.getElementById('shopToggleBtn').addEventListener('click', openShop);
+  document.getElementById('shopToggleBtn2').addEventListener('click', openShop);
+  document.getElementById('shopFromGameOverBtn').addEventListener('click', openShop);
+  document.getElementById('closeShopBtn').addEventListener('click', closeShop);
+
+  // ============================================================
+  // GAME MODE SELECTION (start screen)
+  // ============================================================
+  let gameMode = 'br'; // 'cs' | 'br'
+  let teamSize = 2;
+  document.querySelectorAll('#modeTabRow .btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('#modeTabRow .btn').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      gameMode = btn.dataset.mode;
+      document.getElementById('teamSizeRow').style.display = gameMode==='cs' ? 'flex' : 'none';
+    });
+  });
+  document.querySelectorAll('#teamSizeRow .btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('#teamSizeRow .btn').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      teamSize = parseInt(btn.dataset.size,10);
+    });
+  });
+
+  // ============================================================
+  // COMBATANTS (bots) — shared by CS / BR
+  // ============================================================
+  const enemies = []; // {id, group, hitbox, health, maxHealth, alive, speed, drawLabel, attackCooldown, team, isHacker, ranged}
+  let nextEnemyId = 1;
+  const raycaster = new THREE.Raycaster();
+
+  function spawnEdgePosition(){
+    const angle = Math.random()*Math.PI*2;
+    const dist = ARENA_SIZE/2 - 3;
+    return {x:Math.cos(angle)*dist, z:Math.sin(angle)*dist};
+  }
+  function teamSpawnPosition(team){
+    const x = team==='A' ? -ARENA_SIZE/2+6 : ARENA_SIZE/2-6;
+    const z = (Math.random()-0.5)*10;
+    return {x, z};
+  }
+
+  function makeBot(opts){
+    opts = opts || {};
+    const isHacker = !!opts.isHacker;
+    const color = isHacker ? 0xff2a2a : 0x8a2222;
+    const h = buildHumanoid(color, 0xc99a7a, isHacker?0x440000:0x220000);
+    scene.add(h.group);
+    const pos = opts.team ? teamSpawnPosition(opts.team) : spawnEdgePosition();
+    h.group.position.set(pos.x, 0, pos.z);
+    const en = {
+      id: nextEnemyId++, group:h.group, hitbox:h.hitbox, drawLabel:h.drawLabel,
+      rig: {legL:h.legL, legR:h.legR, armL:h.armL, armR:h.armR, walkPhase:Math.random()*10},
+      health: opts.health || (60+wave*8), maxHealth: opts.health || (60+wave*8), alive:true,
+      speed: opts.speed || (1.6+Math.random()*0.8+wave*0.05),
+      attackCooldown: Math.random()*1.5,
+      team: opts.team || null, isHacker, ranged: !!opts.ranged,
+    };
+    en.drawLabel(1, isHacker?'HACKER':null, '#ff5555', isHacker?'⚠':'');
+    enemies.push(en);
+    applyWallhackVisual();
+    return en;
+  }
+  function ensureEnemyProxy(id){
+    let en = enemies.find(e=>e.id===id);
+    if(en) return en;
+    const h = buildHumanoid(0x8a2222, 0xc99a7a, 0x220000);
+    scene.add(h.group);
+    en = {id, group:h.group, hitbox:h.hitbox, drawLabel:h.drawLabel,
+      rig: {legL:h.legL, legR:h.legR, armL:h.armL, armR:h.armR, walkPhase:Math.random()*10},
+      health:100, maxHealth:100, alive:true,
+      targetPos:new THREE.Vector3(), targetYaw:0, team:null, isHacker:false};
+    enemies.push(en);
+    applyWallhackVisual();
+    return en;
+  }
+  function removeEnemy(en){
+    en.alive = false; scene.remove(en.group);
+    const idx = enemies.indexOf(en); if(idx>=0) enemies.splice(idx,1);
+  }
+  function applyWallhackVisual(){
+    enemies.forEach(en=>{
+      en.group.traverse(o=>{ if(o.isMesh && o.material && o!==en.hitbox){ o.material.depthTest = !cheats.wallhack; o.renderOrder = cheats.wallhack?998:0; } });
+    });
+  }
+
+  // ============================================================
+  // MULTIPLAYER (PeerJS)
+  // ============================================================
+  const MP = { active:false, isHost:false, peer:null, myId:null, conns:{}, hostConn:null, remotePlayers:{} };
+  const REMOTE_COLOR = 0x2b6fb0;
+  let myTeam = null;
+  let teamScore = {A:0, B:0};
+  const CS_SCORE_LIMIT = 15;
+
+  function shortCode(id){ return id ? id.replace('arenahack-','').toUpperCase() : '-----'; }
+  function genRoomCode(len){ const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s=''; for(let i=0;i<len;i++) s+=chars[Math.floor(Math.random()*chars.length)]; return s; }
+
+  function addRemotePlayer(id, name, team){
+    if(MP.remotePlayers[id]){ if(team) MP.remotePlayers[id].team = team; return MP.remotePlayers[id]; }
+    const h = buildHumanoid(REMOTE_COLOR, 0xc99a7a, 0x001133);
+    scene.add(h.group);
+    const rp = {group:h.group, drawLabel:h.drawLabel, hitbox:h.hitbox, targetPos:new THREE.Vector3(0,0,0), targetYaw:0,
+      rig: {legL:h.legL, legR:h.legR, armL:h.armL, armR:h.armR, walkPhase:Math.random()*10},
+      health:100, name:name||'ALIADO', team:team||null, lastSeen:performance.now()};
+    MP.remotePlayers[id] = rp;
+    updateSquadList();
+    return rp;
+  }
+  function removeRemotePlayer(id){
+    const rp = MP.remotePlayers[id]; if(!rp) return;
+    scene.remove(rp.group); delete MP.remotePlayers[id]; updateSquadList();
+  }
+  function updateSquadList(){
+    const el = document.getElementById('squadList');
+    const rows = Object.values(MP.remotePlayers).map(rp=>{
+      const teamTag = rp.team ? ('['+rp.team+'] ') : '';
+      return `<div>🔵 ${teamTag}${rp.name} — ${Math.max(0,Math.round(rp.health))}HP</div>`;
+    });
+    el.innerHTML = rows.join('');
+  }
+  function broadcastFromHost(msg){ Object.values(MP.conns).forEach(c=>{ if(c.open) c.send(msg); }); }
+  function sendToHost(msg){ if(MP.hostConn && MP.hostConn.open) MP.hostConn.send(msg); }
+
+  function handlePeerData(fromId, data){
+    if(!data || !data.type) return;
+    if(MP.isHost){
+      if(data.type === 'pos'){
+        const rp = addRemotePlayer(fromId, data.name, data.team);
+        rp.name = data.name || rp.name;
+        rp.targetPos.set(data.x, data.y, data.z);
+        rp.targetYaw = data.ry; rp.health = data.health; rp.lastSeen = performance.now();
+      } else if(data.type === 'hit'){
+        const en = enemies.find(e=>e.id===data.enemyId);
+        if(en && en.alive){
+          en.health -= data.dmg;
+          if(en.health <= 0) resolveBotDeath(en);
+        }
+      } else if(data.type === 'pvpHit'){
+        if(data.targetId === MP.myId){ applyDamageToLocalPlayer(data.dmg); }
+        else {
+          const rp = MP.remotePlayers[data.targetId];
+          if(rp){ rp.health = Math.max(0, rp.health - data.dmg); }
+        }
+      } else if(data.type === 'eliminated'){
+        const rp = MP.remotePlayers[fromId];
+        if(rp && rp.team && gameMode==='cs'){
+          const scorer = rp.team==='A' ? 'B' : 'A';
+          teamScore[scorer]++;
+          broadcastFromHost({type:'teamScore', teamScore});
+          checkCsWinHost();
+        }
+      }
+    } else {
+      if(data.type === 'welcome'){ MP.myId = MP.peer.id; myTeam = data.team || null; }
+      else if(data.type === 'enemies'){
+        const seen = new Set();
+        data.list.forEach(ed=>{
+          seen.add(ed.id);
+          const en = ensureEnemyProxy(ed.id);
+          en.targetPos.set(ed.x, 0, ed.z); en.targetYaw = ed.ry;
+          en.health = ed.health; en.maxHealth = ed.maxHealth; en.isHacker = ed.isHacker; en.team = ed.team;
+          en.drawLabel(Math.max(0,en.health/en.maxHealth), ed.isHacker?'HACKER':null, '#ff5555', ed.isHacker?'⚠':'');
+        });
+        enemies.filter(e=>!seen.has(e.id)).forEach(removeEnemy);
+      } else if(data.type === 'players'){
+        const seen = new Set();
+        data.list.forEach(pd=>{
+          if(pd.id === MP.myId) return;
+          seen.add(pd.id);
+          const rp = addRemotePlayer(pd.id, pd.name, pd.team);
+          rp.name = pd.name; rp.targetPos.set(pd.x, pd.y, pd.z); rp.targetYaw = pd.ry; rp.health = pd.health; rp.team = pd.team;
+        });
+        Object.keys(MP.remotePlayers).forEach(id=>{ if(!seen.has(id)) removeRemotePlayer(id); });
+        updateSquadList();
+      } else if(data.type === 'wave'){ wave = data.wave; document.getElementById('waveNum').textContent = 'ONDA ' + wave; }
+      else if(data.type === 'damage'){ applyDamageToLocalPlayer(data.dmg); }
+      else if(data.type === 'teamScore'){ teamScore = data.teamScore; updateTeamScoreUI(); }
+      else if(data.type === 'matchEnd'){ endMatch(data.winner === myTeam || data.winner === 'you-all'); }
+    }
+  }
+
+  function nextTeamForNewPlayer(){
+    const teams = {A:1, B:0}; // host is always A
+    Object.values(MP.remotePlayers).forEach(rp=>{ if(rp.team) teams[rp.team] = (teams[rp.team]||0)+1; });
+    return (teams.A <= teams.B) ? 'A' : 'B';
+  }
+
+  function setupHostPeerEvents(){
+    MP.peer.on('open', (id)=>{
+      MP.myId = id;
+      document.getElementById('hostCode').textContent = shortCode(id);
+      document.getElementById('hostStatus').textContent = 'Sala pronta. Aguardando jogadores...';
+      document.getElementById('hostStartBtn').style.display = 'inline-block';
+    });
+    MP.peer.on('connection', (conn)=>{
+      const assignedTeam = gameMode==='cs' ? nextTeamForNewPlayer() : null;
+      MP.conns[conn.peer] = conn;
+      conn.on('data', (data)=> handlePeerData(conn.peer, data));
+      conn.on('open', ()=>{
+        conn.send({type:'welcome', team:assignedTeam});
+        addRemotePlayer(conn.peer, 'ALIADO', assignedTeam);
+        document.getElementById('hostStatus').textContent = Object.keys(MP.conns).length + ' jogador(es) conectado(s)';
+      });
+      conn.on('close', ()=>{
+        delete MP.conns[conn.peer]; removeRemotePlayer(conn.peer);
+        document.getElementById('hostStatus').textContent = Object.keys(MP.conns).length + ' jogador(es) conectado(s)';
+      });
+    });
+    MP.peer.on('error', (err)=>{
+      if(err.type === 'unavailable-id'){ const code=genRoomCode(5); MP.peer=new Peer('arenahack-'+code); setupHostPeerEvents(); return; }
+      document.getElementById('hostStatus').textContent = 'Erro: ' + err.type;
+    });
+  }
+  function setupClientPeerEvents(hostFullId){
+    MP.peer.on('open', ()=>{
+      const conn = MP.peer.connect(hostFullId, {reliable:true});
+      MP.hostConn = conn;
+      conn.on('open', ()=>{
+        document.getElementById('joinStatus').textContent = 'Conectado! Entrando na missão...';
+        conn.send({type:'pos', x:camera.position.x, y:0, z:camera.position.z, ry:player.yaw, health:player.health, name:player.name, team:myTeam});
+        beginPlay();
+      });
+      conn.on('data', (data)=> handlePeerData('host', data));
+      conn.on('close', ()=>{ document.getElementById('joinStatus').textContent = 'Conexão com o host perdida.'; });
+      conn.on('error', (err)=>{ document.getElementById('joinStatus').textContent = 'Erro ao conectar: ' + err; });
+    });
+    MP.peer.on('error', (err)=>{ document.getElementById('joinStatus').textContent = 'Erro: ' + err.type + '. Verifique o código.'; });
+  }
+
+  document.getElementById('hostBtn').addEventListener('click', ()=>{
+    player.name = (document.getElementById('nameInput').value || 'OPERADOR').toUpperCase().slice(0,12);
+    document.getElementById('hostPanel').style.display = 'flex';
+    document.getElementById('joinPanel').style.display = 'none';
+    if(MP.peer) return;
+    MP.active = true; MP.isHost = true; myTeam = 'A';
+    MP.peer = new Peer('arenahack-'+genRoomCode(5));
+    setupHostPeerEvents();
+  });
+  document.getElementById('joinBtn').addEventListener('click', ()=>{
+    document.getElementById('joinPanel').style.display = 'flex';
+    document.getElementById('hostPanel').style.display = 'none';
+  });
+  document.getElementById('copyCodeBtn').addEventListener('click', ()=>{
+    const code = document.getElementById('hostCode').textContent;
+    if(navigator.clipboard) navigator.clipboard.writeText(code).catch(()=>{});
+    document.getElementById('hostStatus').textContent = 'Código copiado!';
+  });
+  document.getElementById('connectBtn').addEventListener('click', ()=>{
+    player.name = (document.getElementById('nameInput').value || 'OPERADOR').toUpperCase().slice(0,12);
+    const codeShort = document.getElementById('joinCodeInput').value.trim().toUpperCase();
+    if(!codeShort){ document.getElementById('joinStatus').textContent = 'Digite um código válido.'; return; }
+    document.getElementById('joinStatus').textContent = 'Conectando...';
+    MP.active = true; MP.isHost = false;
+    MP.peer = new Peer();
+    setupClientPeerEvents('arenahack-'+codeShort);
+  });
+  document.getElementById('soloBtn').addEventListener('click', ()=>{
+    player.name = (document.getElementById('nameInput').value || 'OPERADOR').toUpperCase().slice(0,12);
+    MP.active = false; myTeam = gameMode==='cs' ? 'A' : null;
+    beginPlay();
+  });
+  document.getElementById('hostStartBtn').addEventListener('click', beginPlay);
+  document.getElementById('restartBtn').addEventListener('click', ()=>{
+    document.getElementById('gameOverScreen').style.display = 'none';
+    document.getElementById('hud').style.display = 'block';
+    gameState = 'playing';
+    resetGame();
+  });
+
+  function beginPlay(){
+    document.getElementById('startScreen').style.display = 'none';
+    document.getElementById('hud').style.display = 'block';
+    document.getElementById('roomTag').textContent = MP.active ? ('SALA: ' + (MP.isHost ? shortCode(MP.myId) : '(conectado)')) : '';
+    document.getElementById('stat-score').style.display = gameMode==='cs' ? 'block' : 'none';
+    document.getElementById('exitBtn').classList.add('show');
+    if(touchActive) setTouchUI(true);
+    gameState = 'playing';
+    resetGame();
+    // NOTE: pointer lock is intentionally NOT auto-requested here. Auto-locking hides the
+    // cursor immediately and freezes its screen position, which made the Loja/Hacks/Touch
+    // buttons unclickable during play. The player can click the game view any time to opt
+    // into locked FPS mouse-look (see the canvas 'click' listener below); movement/shooting/
+    // aiming all work fine via the fallback steering mode without locking at all.
+  }
+
+  // ============================================================
+  // GAME STATE
+  // ============================================================
+  let gameState = 'menu';
+  let score = 0, wave = 1;
+  const clock = new THREE.Clock();
+  function isSimAuthority(){ return !MP.active || MP.isHost; }
+
+  function startWave(){
+    if(!isSimAuthority()) return;
+    if(gameMode === 'br'){
+      const total = 12 + wave*4;
+      const hackerCount = Math.max(1, Math.round(total*0.2));
+      for(let i=0;i<total;i++) makeBot({isHacker: i<hackerCount, health:70, speed:2+Math.random(), ranged:true});
+      document.getElementById('waveNum').textContent = 'HOSTIS RESTANTES';
+    } else if(gameMode === 'cs'){
+      const humansA = 1 + Object.values(MP.remotePlayers).filter(rp=>rp.team==='A').length;
+      const humansB = Object.values(MP.remotePlayers).filter(rp=>rp.team==='B').length;
+      for(let i=0;i<Math.max(0,teamSize-humansA);i++) makeBot({team:'A', health:80, speed:2.2, ranged:true});
+      for(let i=0;i<Math.max(0,teamSize-humansB);i++) makeBot({team:'B', health:80, speed:2.2, ranged:true});
+      document.getElementById('waveNum').textContent = 'TIME A vs TIME B';
+      teamScore = {A:0,B:0};
+      updateTeamScoreUI();
+    }
+  }
+
+  function resetGame(){
+    enemies.slice().forEach(removeEnemy);
+    score = 0; wave = 1;
+    player.health = player.maxHealth; player.alive = true;
+    weapon.mag = weapon.magSize; weapon.reserve = 90;
+    aiming = false; camera.fov = BASE_FOV; camera.updateProjectionMatrix();
+    weaponGroup.position.set(0,0,0); weaponGroup.rotation.set(0,0,0); recoilKick = 0;
+    if(gameMode==='cs'){
+      const sp = teamSpawnPosition(myTeam||'A');
+      camera.position.set(sp.x, player.height, sp.z);
+    } else { // br
+      camera.position.set((Math.random()-0.5)*10, player.height, (Math.random()-0.5)*10);
+    }
+    player.yaw = (gameMode==='cs' && myTeam==='B') ? Math.PI : 0;
+    player.pitch = 0;
+    startWave();
+    updateHUD();
+  }
+
+  function updateHUD(){
+    const hp = Math.max(0, Math.round(player.health));
+    const hf = document.getElementById('healthfill');
+    hf.style.width = hp + '%'; hf.className = 'barfill ' + (hp>30?'ok':'');
+    document.getElementById('healthval').textContent = hp;
+    document.getElementById('ammoNum').textContent = weapon.mag;
+    document.getElementById('ammoReserve').textContent = '/ ' + (cheats.infiniteAmmo ? '∞' : weapon.reserve);
+    document.getElementById('scoreNum').textContent = score;
+    document.getElementById('enemiesLeftLabel').textContent = 'HOSTIS: ' + enemies.length;
+  }
+  function updateTeamScoreUI(){
+    document.getElementById('teamScoreBar').innerHTML = `<span class="ta">TIME A: ${teamScore.A}</span> &nbsp;—&nbsp; <span class="tb">TIME B: ${teamScore.B}</span>`;
+  }
+
+  // ============================================================
+  // AIM ASSIST / AUTO-FIRE TARGETING
+  // ============================================================
+  const AIM_ASSIST_CONE = THREE.MathUtils.degToRad(16);
+  const AIM_ASSIST_RANGE = 45;
+  function lerpAngle(a,b,t){ let diff = ((b-a+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI) - Math.PI; return a + diff*t; }
+  function pvpTargetsAvailable(){ return gameMode==='cs' || gameMode==='br'; }
+  function findAimAssistTarget(){
+    const camDir = new THREE.Vector3(); camera.getWorldDirection(camDir);
+    const camPos = camera.position;
+    let best = null, bestAngle = AIM_ASSIST_CONE;
+    enemies.forEach(en=>{
+      if(!en.alive) return;
+      const wp = new THREE.Vector3(); en.hitbox.getWorldPosition(wp);
+      const toT = wp.clone().sub(camPos); const dist = toT.length();
+      if(dist > AIM_ASSIST_RANGE || dist < 0.1) return;
+      toT.normalize();
+      const angle = camDir.angleTo(toT);
+      if(angle < bestAngle){ bestAngle = angle; best = wp; }
+    });
+    if(pvpTargetsAvailable()){
+      Object.entries(MP.remotePlayers).forEach(([id,rp])=>{
+        if(gameMode==='cs' && rp.team===myTeam) return;
+        const wp = rp.group.position.clone(); wp.y += 1.0;
+        const toT = wp.clone().sub(camPos); const dist = toT.length();
+        if(dist > AIM_ASSIST_RANGE || dist < 0.1) return;
+        toT.normalize();
+        const angle = camDir.angleTo(toT);
+        if(angle < bestAngle){ bestAngle = angle; best = wp; }
+      });
+    }
+    return best;
+  }
+
+  // ============================================================
+  // SHOOTING
+  // ============================================================
+  function spawnTracer(fromV, toV){
+    const t = findGP(loadout.tracer);
+    const color = t ? t.color : 0xffe9a8;
+    const geo = new THREE.BufferGeometry().setFromPoints([fromV, toV]);
+    const mat = new THREE.LineBasicMaterial({color, transparent:true, opacity:0.85});
+    const line = new THREE.Line(geo, mat);
+    scene.add(line);
+    setTimeout(()=>{ scene.remove(line); geo.dispose(); mat.dispose(); }, 70);
+  }
+
+  function shoot(){
+    if(weapon.reloading || !player.alive) return;
+    const now = clock.getElapsedTime();
+    const cooldown = cheats.rapidFire ? 0.045 : weapon.fireCooldown;
+    if(now - weapon.lastFire < cooldown) return;
+    if(weapon.mag <= 0){ if(!cheats.infiniteAmmo){ tryReload(); return; } }
+    weapon.lastFire = now;
+    if(!cheats.infiniteAmmo) weapon.mag--;
+    recoilKick = 1;
+
+    muzzleLight.intensity = 3.2; setTimeout(()=>{ muzzleLight.intensity = 0; }, 40);
+    const crosshair = document.getElementById('crosshair');
+    crosshair.classList.add('fire'); setTimeout(()=>crosshair.classList.remove('fire'),60);
+
+    raycaster.setFromCamera({x:0,y:0}, camera);
+    const targets = []; // {hitbox, kind, ref, id}
+    enemies.filter(e=>e.alive).forEach(e=> targets.push({hitbox:e.hitbox, kind:'bot', ref:e}));
+    if(pvpTargetsAvailable()){
+      Object.entries(MP.remotePlayers).forEach(([id,rp])=>{
+        if(gameMode==='cs' && rp.team===myTeam) return;
+        targets.push({hitbox:rp.hitbox, kind:'player', ref:rp, id});
+      });
+    }
+    const hits = raycaster.intersectObjects(targets.map(t=>t.hitbox), false);
+    const muzzleWorld = new THREE.Vector3(); gunBarrel.getWorldPosition(muzzleWorld);
+
+    if(hits.length>0){
+      const hitMesh = hits[0].object;
+      const t = targets.find(tt=>tt.hitbox === hitMesh);
+      spawnTracer(muzzleWorld, hits[0].point);
+      flashHit();
+      const dmg = cheats.oneShot ? 9999 : weapon.damage;
+      if(t.kind === 'bot'){
+        const en = t.ref;
+        if(isSimAuthority()){
+          en.health -= dmg;
+          en.drawLabel(Math.max(0,en.health/en.maxHealth), en.isHacker?'HACKER':null, '#ff5555', en.isHacker?'⚠':'');
+          if(en.health <= 0 && en.alive) resolveBotDeath(en);
+        } else {
+          en.drawLabel(Math.max(0,(en.health-dmg)/en.maxHealth), en.isHacker?'HACKER':null, '#ff5555', en.isHacker?'⚠':'');
+          sendToHost({type:'hit', enemyId:en.id, dmg});
+        }
+      } else if(t.kind === 'player'){
+        const rp = t.ref;
+        rp.health = Math.max(0, rp.health - dmg);
+        if(isSimAuthority()){
+          const conn = MP.conns[t.id];
+          if(conn && conn.open) conn.send({type:'pvpHit', targetId:t.id, dmg});
+        } else {
+          sendToHost({type:'pvpHit', targetId:t.id, dmg});
+        }
+      }
+    } else {
+      spawnTracer(muzzleWorld, muzzleWorld.clone().add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(60)));
+    }
+    updateHUD();
+  }
+  function flashHit(){
+    const hm = document.getElementById('hitmarker');
+    hm.style.setProperty('--hit-c', currentHitColor);
+    hm.classList.remove('show'); void hm.offsetWidth; hm.classList.add('show');
+  }
+
+  function resolveBotDeath(en){
+    removeEnemy(en); score += en.isHacker ? 250 : 100;
+    if(gameMode==='cs' && en.team){
+      const scorer = en.team==='A' ? 'B' : 'A';
+      teamScore[scorer]++; updateTeamScoreUI();
+      if(MP.isHost) broadcastFromHost({type:'teamScore', teamScore});
+      checkCsWinHost();
+    }
+    if(gameMode==='br' && enemies.length===0 && player.alive){
+      endMatch(true);
+      if(MP.isHost) broadcastFromHost({type:'matchEnd', winner:'you-all'});
+    }
+  }
+  function checkCsWinHost(){
+    if(!isSimAuthority()) return;
+    if(teamScore.A >= CS_SCORE_LIMIT || teamScore.B >= CS_SCORE_LIMIT){
+      const winner = teamScore.A >= CS_SCORE_LIMIT ? 'A' : 'B';
+      if(MP.isHost) broadcastFromHost({type:'matchEnd', winner});
+      endMatch(winner === myTeam);
+    }
+  }
+
+  // ============================================================
+  // MOVEMENT & COLLISION
+  // ============================================================
+  const GRAVITY = -22, JUMP_SPEED = 8;
+  const playerBoxHelper = new THREE.Box3();
+  function collidesXZ(pos){
+    playerBoxHelper.min.set(pos.x-player.radius, pos.y-1.5, pos.z-player.radius);
+    playerBoxHelper.max.set(pos.x+player.radius, pos.y+0.3, pos.z+player.radius);
+    for(const o of obstacles) if(playerBoxHelper.intersectsBox(o.box)) return true;
+    return false;
+  }
+
+  function updatePlayer(dt){
+    if(!player.alive) return;
+    applyFallbackLook(dt);
+    const KEY_TURN_RATE = 2.2;
+    if(keys['ArrowLeft']) player.yaw += KEY_TURN_RATE*dt;
+    if(keys['ArrowRight']) player.yaw -= KEY_TURN_RATE*dt;
+    if(keys['ArrowUp']) player.pitch = Math.min(Math.PI/2-0.05, player.pitch + KEY_TURN_RATE*dt*0.6);
+    if(keys['ArrowDown']) player.pitch = Math.max(-Math.PI/2+0.05, player.pitch - KEY_TURN_RATE*dt*0.6);
+
+    const crosshair = document.getElementById('crosshair');
+    let currentAimTarget = null;
+    if(cheats.aimAssist || cheats.autoFire) currentAimTarget = findAimAssistTarget();
+    if(cheats.aimAssist && currentAimTarget){
+      const dir = currentAimTarget.clone().sub(camera.position);
+      const desiredYaw = Math.atan2(-dir.x, -dir.z);
+      const desiredPitch = Math.atan2(dir.y, Math.hypot(dir.x, dir.z));
+      const pull = mouseDown ? 16 : 7;
+      player.yaw = lerpAngle(player.yaw, desiredYaw, Math.min(1, dt*pull));
+      player.pitch = Math.max(-Math.PI/2+0.05, Math.min(Math.PI/2-0.05, lerpAngle(player.pitch, desiredPitch, Math.min(1, dt*pull))));
+      crosshair.classList.add('locked');
+    } else if(cheats.autoFire && currentAimTarget){ crosshair.classList.add('locked'); }
+    else { crosshair.classList.remove('locked'); }
+
+    camera.rotation.y = player.yaw; camera.rotation.x = player.pitch;
+
+    const forward = new THREE.Vector3(Math.sin(player.yaw)*-1, 0, Math.cos(player.yaw)*-1);
+    const right = new THREE.Vector3(forward.z*-1, 0, forward.x);
+    let move = new THREE.Vector3();
+    if(keys['KeyW']) move.add(forward); if(keys['KeyS']) move.sub(forward);
+    if(keys['KeyA']) move.sub(right); if(keys['KeyD']) move.add(right);
+    if(touchActive && (Math.abs(joyVec.x)>0.08 || Math.abs(joyVec.y)>0.08)){
+      move.add(forward.clone().multiplyScalar(-joyVec.y)); move.add(right.clone().multiplyScalar(joyVec.x));
+    }
+    if(move.lengthSq()>0) move.normalize();
+
+    let baseSpeed = keys['ShiftLeft']||keys['ShiftRight'] ? 7.5 : 4.5;
+    if(cheats.speed) baseSpeed *= 2.2;
+    if(aiming) baseSpeed *= 0.5;
+    const delta = move.multiplyScalar(baseSpeed*dt);
+    const newPos = camera.position.clone().add(delta);
+
+    if(cheats.noclip){
+      camera.position.copy(newPos);
+      if(keys['Space']) camera.position.y += 6*dt;
+      if(keys['ControlLeft']||keys['KeyQ']) camera.position.y -= 6*dt;
+      player.velocity.y = 0; player.onGround = false;
+    } else {
+      const testX = camera.position.clone(); testX.x = newPos.x;
+      if(!collidesXZ(testX) && Math.abs(testX.x) < ARENA_SIZE/2-1) camera.position.x = testX.x;
+      const testZ = camera.position.clone(); testZ.z = newPos.z;
+      if(!collidesXZ(testZ) && Math.abs(testZ.z) < ARENA_SIZE/2-1) camera.position.z = testZ.z;
+      player.velocity.y += GRAVITY*dt;
+      if(keys['Space'] && player.onGround){ player.velocity.y = cheats.highJump ? JUMP_SPEED*1.9 : JUMP_SPEED; player.onGround = false; }
+      camera.position.y += player.velocity.y*dt;
+      if(camera.position.y <= player.height){ camera.position.y = player.height; player.velocity.y = 0; player.onGround = true; }
+    }
+
+    const t = clock.getElapsedTime();
+    const aimBob = aiming ? 0.4 : 1;
+    weaponGroup.position.x += ((aiming ? -0.20 : 0) - weaponGroup.position.x) * Math.min(1, dt*12);
+    let targetZ = aiming ? 0.12 : 0;
+    let targetY = (move.lengthSq()>0 && player.onGround) ? Math.sin(t*10)*0.02*aimBob : 0;
+
+    // Recoil: quick kick backward/up on each shot, spring-decays back to zero
+    recoilKick += (0 - recoilKick) * Math.min(1, dt*13);
+    targetZ += recoilKick*0.07;
+    targetY += recoilKick*0.02;
+
+    // Reload dip: weapon lowers out of view and comes back up over the reload duration
+    if(weapon.reloading && weapon.reloadStartTime!=null){
+      const p = Math.min(1, (t - weapon.reloadStartTime)/weapon.reloadTime);
+      targetY -= Math.sin(p*Math.PI) * 0.16;
+    }
+
+    weaponGroup.position.z += (targetZ - weaponGroup.position.z) * Math.min(1, dt*12);
+    weaponGroup.position.y += (targetY - weaponGroup.position.y) * Math.min(1, dt*12);
+    weaponGroup.rotation.x += (-recoilKick*0.16 - weaponGroup.rotation.x) * Math.min(1, dt*13);
+
+    const targetFov = aiming ? AIM_FOV : BASE_FOV;
+    if(Math.abs(camera.fov - targetFov) > 0.05){
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt*10);
+      camera.updateProjectionMatrix();
+    }
+
+    if(mouseDown || (cheats.autoFire && currentAimTarget)) shoot();
+  }
+
+  // ============================================================
+  // BOT AI
+  // ============================================================
+  function nearestHostileTarget(pos, team){
+    let best = camera.position, bestDist = (team && team===myTeam) ? Infinity : pos.distanceTo(camera.position), bestOwner = null;
+    if(team && team===myTeam) bestDist = Infinity; // never target own team
+    Object.entries(MP.remotePlayers).forEach(([id,rp])=>{
+      if(team && rp.team===team) return; // same team, skip
+      const d = pos.distanceTo(rp.targetPos);
+      if(d < bestDist){ bestDist = d; best = rp.targetPos; bestOwner = id; }
+    });
+    if(team){
+      // also consider opposing bots (for CS)
+      enemies.forEach(other=>{
+        if(!other.alive || other.team===team || !other.team) return;
+        const d = pos.distanceTo(other.group.position);
+        if(d < bestDist){ bestDist = d; best = other.group.position; bestOwner = 'bot:'+other.id; }
+      });
+    }
+    return {pos:best, owner:bestOwner, dist:bestDist};
+  }
+
+  function updateEnemies(dt){
+    if(isSimAuthority()){
+      enemies.forEach(en=>{
+        if(!en.alive) return;
+        if(en.ranged){
+          const t = nearestHostileTarget(en.group.position, en.team);
+          const toT = new THREE.Vector3(t.pos.x-en.group.position.x, 0, t.pos.z-en.group.position.z);
+          const dist = toT.length(); toT.normalize();
+          const range = en.isHacker ? 28 : 18;
+          let isMoving = false;
+          if(dist > range*0.55){
+            en.group.position.x += toT.x*en.speed*dt; en.group.position.z += toT.z*en.speed*dt;
+            isMoving = true;
+          }
+          animateHumanoidWalk(en.rig, dt, isMoving ? 1 : 0);
+          en.group.rotation.y = Math.atan2(toT.x, toT.z);
+          en.attackCooldown -= dt;
+          if(dist < range && en.attackCooldown <= 0){
+            en.attackCooldown = en.isHacker ? 0.6 : 1.4;
+            const hitChance = en.isHacker ? 0.92 : 0.5;
+            if(Math.random() < hitChance){
+              const dmg = en.isHacker ? 20 : 11;
+              if(t.owner === null){ applyDamageToLocalPlayer(dmg); }
+              else if(typeof t.owner==='string' && t.owner.startsWith('bot:')){
+                const victim = enemies.find(o=>o.id===parseInt(t.owner.slice(4),10));
+                if(victim && victim.alive){ victim.health -= dmg; if(victim.health<=0) resolveBotDeath(victim); }
+              } else if(t.owner){
+                const rp = MP.remotePlayers[t.owner];
+                if(rp) rp.health = Math.max(0, rp.health-dmg);
+                const conn = MP.conns[t.owner];
+                if(conn && conn.open) conn.send({type:'damage', dmg});
+              }
+            }
+          }
+        }
+        en.group.children.forEach(c=>{ if(c.isSprite) c.lookAt(camera.position); });
+      });
+    } else {
+      enemies.forEach(en=>{
+        const before = en.group.position.clone();
+        en.group.position.lerp(new THREE.Vector3(en.targetPos.x,0,en.targetPos.z), Math.min(1, dt*8));
+        animateHumanoidWalk(en.rig, dt, before.distanceTo(en.group.position) > 0.01 ? 1 : 0);
+        en.group.rotation.y = en.targetYaw || en.group.rotation.y;
+        en.group.children.forEach(c=>{ if(c.isSprite) c.lookAt(camera.position); });
+      });
+    }
+    updateHUD();
+  }
+
+  function updateRemotePlayers(dt){
+    Object.values(MP.remotePlayers).forEach(rp=>{
+      const before = rp.group.position.clone();
+      rp.group.position.lerp(new THREE.Vector3(rp.targetPos.x,0,rp.targetPos.z), Math.min(1, dt*10));
+      animateHumanoidWalk(rp.rig, dt, before.distanceTo(rp.group.position) > 0.01 ? 1 : 0);
+      rp.group.rotation.y = rp.targetYaw;
+      const teamTag = rp.team ? '['+rp.team+']' : '';
+      rp.drawLabel(Math.max(0,rp.health/100), rp.name, '#8fd9ff', teamTag);
+      rp.group.children.forEach(c=>{ if(c.isSprite) c.lookAt(camera.position); });
+    });
+  }
+
+  function showDamageVignette(){
+    const v = document.getElementById('damageVignette');
+    v.classList.remove('show'); void v.offsetWidth; v.classList.add('show');
+    setTimeout(()=>v.classList.remove('show'), 250);
+  }
+
+  function applyDamageToLocalPlayer(dmg){
+    if(cheats.god || !player.alive) return;
+    player.health -= dmg; showDamageVignette(); updateHUD();
+    if(player.health <= 0){
+      player.alive = false;
+      if(gameMode === 'br'){ endMatch(false); }
+      else {
+        if(isSimAuthority()){
+          const scorer = myTeam==='A' ? 'B' : 'A';
+          teamScore[scorer]++; updateTeamScoreUI();
+          if(MP.isHost) broadcastFromHost({type:'teamScore', teamScore});
+          checkCsWinHost();
+        } else { sendToHost({type:'eliminated'}); }
+        setTimeout(respawnPlayerLocal, 2500);
+      }
+    }
+  }
+  function respawnPlayerLocal(){
+    if(gameState !== 'playing') return;
+    player.health = player.maxHealth; player.alive = true;
+    const sp = teamSpawnPosition(myTeam||'A');
+    camera.position.set(sp.x, player.height, sp.z);
+    updateHUD();
+  }
+
+  // ============================================================
+  // SPAWNING (authority only)
+  // ============================================================
+  function updateSpawning(dt){
+    // BR and CS spawn all bots upfront in startWave(); nothing to do per-frame.
+  }
+
+  // ============================================================
+  // NETWORK SYNC
+  // ============================================================
+  let netTimer = 0;
+  function updateNetwork(dt){
+    if(!MP.active) return;
+    netTimer -= dt; if(netTimer > 0) return;
+    netTimer = 0.08;
+    const groundY = camera.position.y - player.height;
+    if(MP.isHost){
+      const list = [{id:MP.myId, x:camera.position.x, y:groundY, z:camera.position.z, ry:player.yaw, health:player.health, name:player.name, team:myTeam}];
+      Object.entries(MP.remotePlayers).forEach(([id,rp])=> list.push({id, x:rp.targetPos.x, y:rp.targetPos.y, z:rp.targetPos.z, ry:rp.targetYaw, health:rp.health, name:rp.name, team:rp.team}));
+      broadcastFromHost({type:'players', list});
+      broadcastFromHost({type:'enemies', list: enemies.map(en=>({id:en.id, x:en.group.position.x, z:en.group.position.z, ry:en.group.rotation.y, health:en.health, maxHealth:en.maxHealth, isHacker:en.isHacker, team:en.team}))});
+      updateSquadList();
+    } else {
+      sendToHost({type:'pos', x:camera.position.x, y:groundY, z:camera.position.z, ry:player.yaw, health:player.health, name:player.name, team:myTeam});
+    }
+  }
+
+  // ============================================================
+  // GAME OVER / MATCH END
+  // ============================================================
+  function endMatch(won){
+    if(gameState !== 'playing') return;
+    gameState = 'over';
+    document.exitPointerLock();
+    const earned = Math.max(0, Math.round(score * (won?1.2:0.8)) + (won?150:0));
+    coins += earned; saveCoins();
+    const titleEl = document.getElementById('gameOverTitle');
+    if(gameMode === 'cs') titleEl.innerHTML = won ? 'VITÓRIA <span>DO TIME</span>' : '<span>DERROTA</span> DO TIME';
+    else if(gameMode === 'br') titleEl.innerHTML = won ? 'VOCÊ É <span>O ÚLTIMO</span>' : '<span>ELIMINADO</span>';
+    else titleEl.innerHTML = '<span>MISSÃO</span> ENCERRADA';
+    document.getElementById('finalScore').textContent = 'PONTUAÇÃO: ' + score;
+    document.getElementById('coinsEarned').textContent = '💰 +' + earned + ' moedas (total: ' + coins + ')';
+    const ph = findGP(loadout.phrase);
+    document.getElementById('finalPhrase').textContent = ph ? ph.name : '';
+    document.getElementById('gameOverScreen').style.display = 'flex';
+    document.getElementById('hud').style.display = 'none';
+    updateCoinsUI();
+  }
+
+  // ============================================================
+  // MAIN LOOP
+  // ============================================================
+  function animate(){
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    if(gameState === 'playing'){
+      updatePlayer(dt);
+      updateEnemies(dt);
+      updateSpawning(dt);
+      updateRemotePlayers(dt);
+      updateNetwork(dt);
+    }
+    renderer.render(scene, camera);
+  }
+  animate();
+  loadProfile();
+
+})();
+</script>
+</body>
+</html>
